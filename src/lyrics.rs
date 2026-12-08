@@ -1,8 +1,10 @@
-//! Lyrics for the playing track, from Spotify, a local file or LRCLIB.
+//! Lyrics for the playing track, from Spotify, a local file, LRCLIB or
+//! Genius.
 //!
 //! [LRCLIB](https://lrclib.net) provides plain and LRC-synced lyrics without an
 //! account or key. Spotifast tries Spotify's transcription first when the
-//! playback session is signed in, then LRCLIB.
+//! playback session is signed in, then LRCLIB, then the untimed words on
+//! [Genius](https://genius.com) (see [`genius`]).
 //!
 //! Matching starts with an exact lookup, then ranks search results. Track
 //! length is the strongest signal for distinguishing versions with the same
@@ -142,13 +144,23 @@ pub fn previously_found(path: &Path) -> Option<Lyrics> {
     read_cache_contents(path).flatten()
 }
 
-/// Fetches lyrics for `query`, using the disk cache when available.
+mod genius;
+
+/// Fetches lyrics for `query`, using the disk cache when available: LRCLIB's
+/// first, then Genius's when LRCLIB has none or cannot be reached.
 pub async fn fetch(
     http: &reqwest::Client,
     cache_dir: &Path,
     query: &Query,
 ) -> Result<Option<Lyrics>> {
-    fetch_from(http, API, cache_dir, query).await
+    let lrclib = fetch_from(http, API, cache_dir, query).await;
+    if let Ok(Some(found)) = lrclib {
+        return Ok(Some(found));
+    }
+    match genius::fetch(http, genius::SITE, cache_dir, query).await {
+        Some(found) => Ok(Some(found)),
+        None => lrclib,
+    }
 }
 
 async fn fetch_from(

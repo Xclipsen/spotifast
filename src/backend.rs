@@ -909,7 +909,7 @@ pub enum Command {
         prepared: Box<crate::updates::Prepared>,
         arguments: Vec<String>,
     },
-    /// The words of a track, from LRCLIB.
+    /// The words of a track, from LRCLIB or Genius.
     Lyrics(Box<LyricsRequest>),
     /// The account's playlist tree, folders and all, from the session.
     Rootlist,
@@ -4963,7 +4963,7 @@ impl Worker {
         tokio::spawn(async move {
             // A local file's own words go first, then Spotify's: they
             // follow the recording exactly. Everything else, a signed-out
-            // session included, falls back to LRCLIB.
+            // session included, falls back to LRCLIB, then Genius.
             let own = match request.local_file {
                 Some(file) => tokio::task::spawn_blocking(move || crate::local_tags::lyrics(&file))
                     .await
