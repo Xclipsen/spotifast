@@ -1,0 +1,57 @@
+# Xclipsen's Spotifast: upstream main plus the fork's lyrics changes
+# (LRCLIB misses expire after a week, Genius as the last lyrics source).
+# Based on ../spotifast-git/PKGBUILD.in. Build: makepkg -si
+pkgname=spotifast-xclipsen
+_branch=main
+pkgver=0.18.0
+pkgrel=1
+pkgdesc="Native Spotify client (Xclipsen fork with Genius lyrics)"
+arch=('x86_64')
+url="https://github.com/Xclipsen/spotifast"
+license=('MIT')
+install="${pkgname}.install"
+depends=('dbus' 'alsa-lib' 'libpipewire' 'libglvnd' 'libxkbcommon' 'wayland' 'libx11')
+makedepends=('git' 'cargo' 'cmake' 'clang')
+optdepends=('libxkbcommon-x11: keyboard handling in X11 sessions'
+            'pipewire-pulse: PipeWire as the PulseAudio server')
+provides=("spotifast=$pkgver")
+conflicts=('spotifast' 'spotifast-bin' 'spotifast-git')
+# !lto: see spotifast-git (ring's C objects and lld).
+options=('!debug' '!lto')
+source=("${pkgname}::git+https://github.com/Xclipsen/spotifast.git#branch=${_branch}")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "${srcdir}/${pkgname}"
+  # The fork has no tags: Cargo's version, then commit count and hash.
+  printf '%s.r%s.%s' \
+    "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "${srcdir}/${pkgname}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${srcdir}/${pkgname}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${srcdir}=/"
+  cargo build --frozen --release
+}
+
+package() {
+  cd "${srcdir}/${pkgname}"
+  install -Dm755 "target/release/spotifast" "${pkgdir}/usr/bin/spotifast"
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 "packaging/applications/spotifast.desktop" \
+    "${pkgdir}/usr/share/applications/spotifast.desktop"
+  install -Dm644 "packaging/icons/spotifast.svg" \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/spotifast.svg"
+  install -Dm644 contrib/omarchy/spotifast.json.tpl "${pkgdir}/usr/share/spotifast/omarchy/spotifast.json.tpl"
+  install -Dm755 contrib/omarchy/spotifast-theme "${pkgdir}/usr/share/spotifast/omarchy/spotifast-theme"
+}
