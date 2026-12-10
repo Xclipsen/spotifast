@@ -2,7 +2,7 @@
 # (LRCLIB misses expire after a week, Genius as the last lyrics source).
 # Based on ../spotifast-git/PKGBUILD.in. Build: makepkg -si
 pkgname=spotifast-xclipsen
-_branch=feat/genius-lyrics
+_branch=main
 pkgver=0.18.0
 pkgrel=1
 pkgdesc="Native Spotify client (Xclipsen fork with Genius lyrics)"
