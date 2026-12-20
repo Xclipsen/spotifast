@@ -300,10 +300,11 @@ song whose audio does not arrive is skipped as before.
   prefixes refresh through the existing Web API grant, one page at a time,
   while the saved rows remain visible. Manual refresh starts immediately.
   Like and Unlike are kept over lagging reads until Spotify confirms them.
-- Spotifast has no telemetry, analytics, or hosted service. For every song
-  that plays (this fork looks lyrics up with the lyrics panel closed too,
-  for the now-playing file), when neither Spotify nor a local file has
-  lyrics, it sends the track's artist, title, album, and length to
+- Spotifast has no telemetry, analytics, or hosted service. When the lyrics
+  panel is open, and in this fork on Linux for every song that plays, for
+  the now-playing file (except on a metered connection), when neither
+  Spotify nor a local file has lyrics, it sends the track's artist, title,
+  album, and length to
   [lrclib.net](https://lrclib.net), and when LRCLIB has none either, its
   artist and title to [genius.com](https://genius.com). It also checks
   api.github.com once a day for updates. You can turn off automatic checks in

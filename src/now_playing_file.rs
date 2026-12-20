@@ -28,9 +28,13 @@ pub const DRIFT_MS: i64 = 1_000;
 
 /// How often to look for a cover that is on its way while no window is
 /// open, and for how long: the download's own wake-up does not reach an app
-/// running in the tray.
+/// running in the tray. A cover still missing after that is given up on for
+/// the rest of the song, so the disk is not asked every frame.
 pub const COVER_RECHECK: Duration = Duration::from_millis(500);
 const COVER_WAIT: Duration = Duration::from_secs(15);
+/// How often a cover file already found is looked at again: the cache can
+/// delete it, when it is cleared or its bytes turn out not to decode.
+const COVER_VERIFY: Duration = Duration::from_secs(5);
 
 /// `$XDG_RUNTIME_DIR/spotifast/now-playing.json` on Linux. Nowhere on other
 /// systems, or in a session without a runtime directory.
@@ -257,11 +261,34 @@ pub struct NowPlayingFile {
     /// What the file says: `None` before the first write, `Some(None)` while
     /// nothing is loaded.
     written: Option<Option<Written>>,
-    /// The cover file found for an artwork URL, once looked at: `None` for
-    /// a picture that is neither JPEG nor PNG.
-    cover: Option<(String, Option<PathBuf>)>,
-    /// The artwork URL whose file was first missed, and when.
-    cover_missed: Option<(String, Instant)>,
+    /// The cover file found for an artwork URL.
+    cover: Option<Cover>,
+    /// The cover being waited for.
+    cover_missed: Option<Miss>,
+}
+
+#[derive(Debug)]
+struct Cover {
+    url: String,
+    /// `None` for a picture that is neither JPEG nor PNG.
+    file: Option<PathBuf>,
+    /// When the file was last seen on disk.
+    seen: Instant,
+}
+
+/// A cover not in the cache yet: its URL, the song it is wanted for (songs
+/// of one album share it), and since when.
+#[derive(Debug)]
+struct Miss {
+    url: String,
+    song: String,
+    since: Instant,
+}
+
+impl Miss {
+    fn is(&self, url: &str, song: &str) -> bool {
+        self.url == url && self.song == song
+    }
 }
 
 impl NowPlayingFile {
@@ -311,26 +338,59 @@ impl NowPlayingFile {
         self.path.take()
     }
 
-    /// The cover file already found for `url`: `Some(None)` when its
-    /// picture is one readers cannot count on decoding.
-    pub fn known_cover(&self, url: &str) -> Option<Option<&Path>> {
-        let (known, file) = self.cover.as_ref()?;
-        (known == url).then_some(file.as_deref())
+    /// What is known of `url`'s cover for the song `song`: the file, or
+    /// `Some(None)` for a picture readers cannot count on decoding and for a
+    /// cover given up on for this song. `None` means look in the cache. A
+    /// file found earlier is looked at again every [`COVER_VERIFY`].
+    pub fn known_cover(&mut self, url: &str, song: &str, now: Instant) -> Option<Option<PathBuf>> {
+        if let Some(cover) = self.cover.as_mut().filter(|cover| cover.url == url) {
+            let Some(file) = &cover.file else {
+                return Some(None);
+            };
+            if now.duration_since(cover.seen) < COVER_VERIFY {
+                return Some(Some(file.clone()));
+            }
+            if file.is_file() {
+                cover.seen = now;
+                return Some(Some(file.clone()));
+            }
+            // Deleted from the cache: fetched again like a new cover.
+            self.cover = None;
+            return None;
+        }
+        self.cover_missed
+            .as_ref()
+            .filter(|miss| miss.is(url, song) && now.duration_since(miss.since) >= COVER_WAIT)
+            .map(|_| None)
     }
 
-    pub fn remember_cover(&mut self, url: &str, file: Option<PathBuf>) {
-        self.cover = Some((url.to_owned(), file));
+    pub fn remember_cover(&mut self, url: &str, file: Option<PathBuf>, now: Instant) {
+        self.cover = Some(Cover {
+            url: url.to_owned(),
+            file,
+            seen: now,
+        });
         self.cover_missed = None;
     }
 
-    /// Notes that `url`'s cover is not in the cache yet, and answers whether
-    /// to look again in [`COVER_RECHECK`]: for [`COVER_WAIT`] after the first
-    /// miss, the time a download takes.
-    pub fn cover_missed(&mut self, url: &str, now: Instant) -> bool {
+    /// Forgets the cover file found, for a cache that was just cleared.
+    pub fn forget_cover(&mut self) {
+        self.cover = None;
+    }
+
+    /// Notes that `url`'s cover is not in the cache for the song `song`, and
+    /// answers whether to keep looking: for [`COVER_WAIT`] after the first
+    /// miss, the time a download takes. After that [`Self::known_cover`]
+    /// says it is missing until another song wants it.
+    pub fn cover_missed(&mut self, url: &str, song: &str, now: Instant) -> bool {
         match &self.cover_missed {
-            Some((missed, since)) if missed == url => now.duration_since(*since) < COVER_WAIT,
+            Some(miss) if miss.is(url, song) => now.duration_since(miss.since) < COVER_WAIT,
             _ => {
-                self.cover_missed = Some((url.to_owned(), now));
+                self.cover_missed = Some(Miss {
+                    url: url.to_owned(),
+                    song: song.to_owned(),
+                    since: now,
+                });
                 true
             }
         }
@@ -661,19 +721,69 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_cover_is_looked_for_while_it_downloads() {
+    fn a_missing_cover_is_looked_for_while_it_downloads_then_given_up() {
         let mut out = file();
         let start = Instant::now();
-        assert!(out.cover_missed("a", start));
-        assert!(out.cover_missed("a", start + COVER_WAIT / 2));
-        assert!(!out.cover_missed("a", start + COVER_WAIT));
-        assert!(out.cover_missed("b", start + COVER_WAIT), "another song's");
-        assert_eq!(out.known_cover("b"), None);
-        out.remember_cover("b", Some(PathBuf::from("/cache/b")));
-        assert_eq!(out.known_cover("b"), Some(Some(Path::new("/cache/b"))));
-        assert_eq!(out.known_cover("a"), None);
-        out.remember_cover("c", None);
-        assert_eq!(out.known_cover("c"), Some(None));
+        assert_eq!(out.known_cover("a", "song-1", start), None);
+        assert!(out.cover_missed("a", "song-1", start));
+        let later = start + COVER_WAIT / 2;
+        assert_eq!(out.known_cover("a", "song-1", later), None, "still looking");
+        assert!(out.cover_missed("a", "song-1", later));
+        let over = start + COVER_WAIT;
+        assert!(!out.cover_missed("a", "song-1", over));
+        assert_eq!(
+            out.known_cover("a", "song-1", over),
+            Some(None),
+            "given up: no more looks at the disk this song"
+        );
+        assert_eq!(
+            out.known_cover("a", "song-2", over),
+            None,
+            "the album's next song looks again"
+        );
+        assert!(out.cover_missed("a", "song-2", over));
+    }
+
+    #[test]
+    fn a_found_cover_is_kept_while_its_file_is_there() {
+        let dir = std::env::temp_dir().join(format!(
+            "spotifast-now-playing-found-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cover");
+        std::fs::write(&path, b"\xFF\xD8\xFF\xE0").unwrap();
+        let mut out = file();
+        let start = Instant::now();
+        out.remember_cover("a", Some(path.clone()), start);
+        assert_eq!(
+            out.known_cover("a", "song", start),
+            Some(Some(path.clone()))
+        );
+        assert_eq!(out.known_cover("b", "song", start), None, "another cover");
+
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            out.known_cover("a", "song", start + COVER_VERIFY / 2),
+            Some(Some(path.clone())),
+            "not looked at every frame"
+        );
+        assert_eq!(
+            out.known_cover("a", "song", start + COVER_VERIFY),
+            None,
+            "deleted from the cache: looked for again"
+        );
+
+        out.remember_cover("a", Some(path.clone()), start);
+        out.forget_cover();
+        assert_eq!(out.known_cover("a", "song", start), None, "a cleared cache");
+        out.remember_cover("c", None, start);
+        assert_eq!(
+            out.known_cover("c", "song", start + COVER_WAIT),
+            Some(None),
+            "neither JPEG nor PNG"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

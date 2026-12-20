@@ -60,10 +60,11 @@ Spotifast connects only to the services below.
   service, which answers with the account's feed of new releases; when it
   cannot, the Web API is asked for the followed artists and their latest
   albums. The shelf is saved in the same Home cache.
-- **LRCLIB.** For every song that plays, open lyrics panel or not, when
-  neither Spotify nor, for a local file, the file itself has lyrics for the
-  song, Spotifast sends its artist, title, album and length to
-  [lrclib.net](https://lrclib.net).
+- **LRCLIB.** When the lyrics panel is open, and in this fork on Linux for
+  every song that plays, for the now-playing file (except on a metered
+  connection), when neither Spotify nor, for a local file, the file itself
+  has lyrics for the song, Spotifast sends its artist, title, album and
+  length to [lrclib.net](https://lrclib.net).
   Nothing identifying you is included. Short overloads are retried within a
   20-second lookup budget, respecting `Retry-After`; search can recover when
   the exact lookup is temporarily unavailable. A failed lookup can use older

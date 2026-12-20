@@ -3778,11 +3778,11 @@ impl App {
                             self.friends_in_flight = false;
                             self.refresh_friends();
                         }
-                        // Asked again whether or not the panel shows them:
-                        // the now-playing file wants every song's.
                         if matches!(self.lyrics, Loadable::Loaded(None) | Loadable::Failed(_)) {
                             self.lyrics = Loadable::NotLoaded;
-                            self.request_lyrics();
+                            if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+                                self.request_lyrics();
+                            }
                         }
                     }
                 }
@@ -4699,10 +4699,11 @@ impl App {
         {
             self.refresh_queue(true);
         }
-        // Every song's lyrics, panel open or not and with the window in the
-        // tray: the now-playing file carries them for other programs, and an
-        // opened panel finds them waiting.
-        self.request_lyrics();
+        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+            // Fullscreen shows lyrics without the panel flag when the
+            // queue column is open; a track change must refresh them.
+            self.request_lyrics();
+        }
     }
 
     /// Asks what friends last played, unless an answer is on the way. The
@@ -6401,10 +6402,18 @@ impl App {
             return;
         }
         let now = self.now_playing();
+        // Lookups the file alone wants wait, as automatic downloads do, on a
+        // metered connection.
+        let lookups_wait = self.downloads_wait();
+        if let Some(now) = &now
+            && !lookups_wait
+        {
+            self.request_lyrics_for_file(&now.uri);
+        }
         let cover_file = now
             .as_ref()
-            .and_then(|now| now.art_url.clone())
-            .and_then(|url| self.now_playing_cover(ctx, &url))
+            .and_then(|now| Some((now.art_url.clone()?, now.uri.clone())))
+            .and_then(|(url, song)| self.now_playing_cover(ctx, &url, &song))
             .and_then(|file| file.to_str().map(str::to_owned));
         let unix_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -6425,14 +6434,23 @@ impl App {
                     // only at the next poll.
                     position_reliable: now.local || self.local_ready,
                 };
-                Some(Shown {
-                    playback,
-                    lyrics: Answer::of(
+                // Nothing is looked up while lookups wait, unless the panel
+                // asked: there are no words to wait for.
+                let asked = self.lyrics_uri.as_deref() == Some(now.uri.as_str())
+                    && !matches!(self.lyrics, Loadable::NotLoaded);
+                let lyrics = if lookups_wait && !asked {
+                    Answer::Nothing
+                } else {
+                    Answer::of(
                         &self.lyrics,
                         self.lyrics_uri.as_deref(),
                         &now.uri,
                         now.is_episode,
-                    ),
+                    )
+                };
+                Some(Shown {
+                    playback,
+                    lyrics,
                     track: Track {
                         uri: (!now.uri.starts_with(LOCAL_URI_PREFIX)).then(|| now.uri.clone()),
                         artists: now.artists.into_iter().map(|artist| artist.name).collect(),
@@ -6456,6 +6474,20 @@ impl App {
         }
     }
 
+    /// Asks for the lyrics of `uri`, the song the player bar shows, for the
+    /// now-playing file when no view has asked: once the song is the one
+    /// playing (a song only asked for may not start), and only when nothing
+    /// has its lyrics or is fetching them. The panel's own requests, and what
+    /// it shows, are unchanged; opened, it finds the lyrics waiting.
+    fn request_lyrics_for_file(&mut self, uri: &str) {
+        let playing = self.last_now_playing_uri.as_deref() == Some(uri);
+        let unasked =
+            self.lyrics_uri.as_deref() != Some(uri) || matches!(self.lyrics, Loadable::NotLoaded);
+        if playing && unasked {
+            self.request_lyrics();
+        }
+    }
+
     /// Where the now-playing file puts the song: where the player bar does,
     /// except that the bar holds a seek sent to another device at the new
     /// point until Spotify confirms it, while the song plays on from there.
@@ -6471,26 +6503,29 @@ impl App {
         }
     }
 
-    /// The cover's file in the artwork cache, for the now-playing file. As
-    /// for the media controls on Windows and macOS, the cover is downloaded
-    /// when no view draws it. `None` until it is on disk, and for a picture
-    /// other than JPEG or PNG, which readers cannot count on decoding.
-    fn now_playing_cover(&mut self, ctx: &egui::Context, url: &str) -> Option<PathBuf> {
-        if let Some(known) = self.now_playing_file.known_cover(url) {
-            return known.map(std::path::Path::to_path_buf);
+    /// The cover's file in the artwork cache, for the now-playing file and
+    /// the song `song`. As for the media controls on Windows and macOS, the
+    /// cover is downloaded when no view draws it. `None` until it is on disk,
+    /// for a picture other than JPEG or PNG, which readers cannot count on
+    /// decoding, and for a cover that did not arrive in time for this song.
+    fn now_playing_cover(&mut self, ctx: &egui::Context, url: &str, song: &str) -> Option<PathBuf> {
+        let now = Instant::now();
+        if let Some(known) = self.now_playing_file.known_cover(url, song, now) {
+            return known;
         }
         match self.backend.art().cached_file(url) {
             Some(file) => {
                 // Read once per cover: the answer is kept until it changes.
                 let usable = crate::now_playing_file::is_jpeg_or_png(&file).then_some(file);
-                self.now_playing_file.remember_cover(url, usable.clone());
+                self.now_playing_file
+                    .remember_cover(url, usable.clone(), now);
                 usable
             }
             None => {
-                if url.starts_with(crate::local_tags::ART_SCHEME) || !self.metered() {
-                    self.backend.art().prefetch(ctx, url);
-                }
-                if self.now_playing_file.cover_missed(url, Instant::now()) {
+                if self.now_playing_file.cover_missed(url, song, now) {
+                    if url.starts_with(crate::local_tags::ART_SCHEME) || !self.metered() {
+                        self.backend.art().prefetch(ctx, url);
+                    }
                     ctx.request_repaint_after(crate::now_playing_file::COVER_RECHECK);
                 }
                 None
@@ -14727,6 +14762,7 @@ impl App {
                         // deleted; forget it, or the next sync hands the system
                         // a file that is no longer there.
                         self.media_art = None;
+                        self.now_playing_file.forget_cover();
                         self.toast(
                             // Translators: {size} is a size in megabytes, such as 12.5.
                             gettext(self.locale, "Cleared {size} MB of artwork")
@@ -18581,22 +18617,71 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// The now-playing file carries every song's lyrics, so a new song asks
-    /// for them with the panel closed and the window hidden too.
+    /// With the panel closed, lyrics are looked up only for the now-playing
+    /// file: not where there is none, and not while automatic downloads wait
+    /// for an unmetered connection, when the file says there are none.
     #[test]
-    fn track_change_requests_lyrics_with_the_panel_closed() {
+    fn the_now_playing_file_asks_for_lyrics_with_the_panel_closed() {
+        use crate::power::{Conditions, Power};
         let mut app = headless_app();
+        let ctx = egui::Context::default();
         app.show_lyrics_panel = false;
         app.show_queue_panel = false;
         app.lyrics_fullscreen = None;
-        app.local.track = Some(crate::player::LocalTrack {
-            uri: "spotify:track:a".into(),
-            ..Default::default()
+        app.power = Power::fixed(Conditions::default());
+        let play = |app: &mut App, uri: &str| {
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                ..Default::default()
+            });
+            app.local.playback = Playback::Playing;
+            app.on_now_playing_changed();
+            app.sync_now_playing_file(&ctx);
+        };
+        play(&mut app, "spotify:track:a");
+        assert_eq!(app.lyrics_uri, None, "no file, no lookup");
+
+        let path = std::env::temp_dir().join(format!(
+            "spotifast-now-playing-lyrics-test-{}/spotifast/now-playing.json",
+            std::process::id()
+        ));
+        app.now_playing_file = crate::now_playing_file::NowPlayingFile::new(Some(path.clone()));
+        let (sent, writes) = std::sync::mpsc::channel();
+        app.files = fastframe_file::Writer::with_write(move |path, contents, _| {
+            let _ = sent.send((path.to_owned(), contents.to_vec()));
+            Ok(())
         });
-        app.local.playback = Playback::Playing;
-        app.on_now_playing_changed();
+        app.sync_now_playing_file(&ctx);
         assert_eq!(app.lyrics_uri.as_deref(), Some("spotify:track:a"));
         assert!(matches!(app.lyrics, Loadable::Loading));
+
+        app.power.set_conditions(Conditions {
+            metered: true,
+            ..Conditions::default()
+        });
+        play(&mut app, "spotify:track:b");
+        assert_eq!(
+            app.lyrics_uri.as_deref(),
+            Some("spotify:track:a"),
+            "the lookup waits for an unmetered connection"
+        );
+        assert!(app.files.flush(Duration::from_secs(5)));
+        let last: serde_json::Value = writes
+            .try_iter()
+            .filter(|(written, _)| *written == path)
+            .last()
+            .map(|(_, contents)| serde_json::from_slice(&contents).unwrap())
+            .unwrap();
+        assert_eq!(last["track"]["uri"], "spotify:track:b");
+        assert_eq!(last["lyrics"], serde_json::json!({ "state": "none" }));
+
+        app.power.set_conditions(Conditions::default());
+        app.sync_now_playing_file(&ctx);
+        assert_eq!(
+            app.lyrics_uri.as_deref(),
+            Some("spotify:track:b"),
+            "asked once the wait is over"
+        );
         app.backend.shutdown();
     }
 
