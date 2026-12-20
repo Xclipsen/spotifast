@@ -1,11 +1,13 @@
 # Xclipsen's Spotifast: upstream main plus the fork's lyrics changes
-# (LRCLIB misses expire after a week, Genius as the last lyrics source).
+# (LRCLIB misses expire after a week, Genius as the last lyrics source) and
+# the now-playing file for game overlays
+# ($XDG_RUNTIME_DIR/spotifast/now-playing.json, lyrics for every song).
 # Based on ../spotifast-git/PKGBUILD.in. Build: makepkg -si
 pkgname=spotifast-xclipsen
 _branch=main
 pkgver=0.18.0
 pkgrel=1
-pkgdesc="Native Spotify client (Xclipsen fork with Genius lyrics)"
+pkgdesc="Native Spotify client (Xclipsen fork with Genius lyrics and a now-playing file)"
 arch=('x86_64')
 url="https://github.com/Xclipsen/spotifast"
 license=('MIT')

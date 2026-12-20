@@ -280,19 +280,30 @@ song whose audio does not arrive is skipped as before.
 - On Windows and macOS, desktop media controls load the cover themselves and
   are given a file, so the full-size artwork is downloaded into that cache
   when a song starts, even when no view on screen is showing it. Linux MPRIS
-  carries the Spotify artwork URL for the desktop to resolve and asks for
-  nothing extra.
+  carries the Spotify artwork URL for the desktop to resolve; the
+  now-playing file below has the same full-size cover downloaded into that
+  cache when a song starts.
 - Lyrics, in the cache directory, for a month. An answer of "no lyrics" is
   kept for a week, then asked for again.
+- On Linux, in this fork, the song shown in the player bar, in
+  `$XDG_RUNTIME_DIR/spotifast/now-playing.json`, for other programs on the
+  computer such as an in-game overlay: its title, artists, album and length,
+  the cover's file in the artwork cache, whether it plays, how far in and
+  whether on another device, and its lyrics when they are time-synced. Only
+  you can read it (a 0600 file in a 0700 folder). It is replaced whole when
+  the song, play or pause, a seek, the lyrics or the cover change, never
+  just because time passes, and removed when Spotifast quits. Without
+  `XDG_RUNTIME_DIR` there is no file.
 - Liked Songs metadata, scoped to the verified account, in the cache directory.
   This behavior is available since 0.8.0.
   Cached pages less than 15 minutes old need no repeat request. Older cached
   prefixes refresh through the existing Web API grant, one page at a time,
   while the saved rows remain visible. Manual refresh starts immediately.
   Like and Unlike are kept over lagging reads until Spotify confirms them.
-- Spotifast has no telemetry, analytics, or hosted service. When the lyrics
-  panel is open and neither Spotify nor a local file has lyrics, it sends
-  the track's artist, title, album, and length to
+- Spotifast has no telemetry, analytics, or hosted service. For every song
+  that plays (this fork looks lyrics up with the lyrics panel closed too,
+  for the now-playing file), when neither Spotify nor a local file has
+  lyrics, it sends the track's artist, title, album, and length to
   [lrclib.net](https://lrclib.net), and when LRCLIB has none either, its
   artist and title to [genius.com](https://genius.com). It also checks
   api.github.com once a day for updates. You can turn off automatic checks in
