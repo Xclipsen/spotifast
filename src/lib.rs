@@ -41,6 +41,7 @@ pub mod model;
 pub mod motion;
 pub mod new_releases;
 pub mod notch;
+pub mod now_playing_file;
 pub mod opener;
 pub mod paths;
 pub mod player;

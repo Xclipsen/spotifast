@@ -29,6 +29,11 @@ current release.
   folder, on a shared USB drive say, can read them.
 - **Caches.** Downloaded audio, artwork, lyrics and library metadata live in
   the cache directory and can be deleted at any time.
+- **Now playing (Linux, this fork).** The song shown in the player bar, its
+  cover's file, whether it plays and the time-synced lyrics are kept in
+  `$XDG_RUNTIME_DIR/spotifast/now-playing.json`, readable by you alone, for
+  other programs on your computer such as a game overlay. Quitting removes
+  it.
 - **Log.** `spotifast.log` records errors and diagnostics. It stays on your
   computer and never contains credentials; share it only if you choose to
   attach it to a bug report.
@@ -55,9 +60,11 @@ Spotifast connects only to the services below.
   service, which answers with the account's feed of new releases; when it
   cannot, the Web API is asked for the followed artists and their latest
   albums. The shelf is saved in the same Home cache.
-- **LRCLIB.** When the lyrics panel is open and neither Spotify nor, for a
-  local file, the file itself has lyrics for the song, Spotifast sends its
-  artist, title, album and length to [lrclib.net](https://lrclib.net).
+- **LRCLIB.** When the lyrics panel is open, and in this fork on Linux for
+  every song that plays, for the now-playing file (except on a metered
+  connection), when neither Spotify nor, for a local file, the file itself
+  has lyrics for the song, Spotifast sends its artist, title, album and
+  length to [lrclib.net](https://lrclib.net).
   Nothing identifying you is included. Short overloads are retried within a
   20-second lookup budget, respecting `Retry-After`; search can recover when
   the exact lookup is temporarily unavailable. A failed lookup can use older
