@@ -1,5 +1,34 @@
 # Spotifast agent guide
 
+## Fork: read this first
+
+This is the fork `Xclipsen/spotifast` of `crmne/spotifast`. This section takes
+precedence over the rest of the file, which is upstream's guide and stays
+unedited so that upstream merges cleanly. "The maintainer" below is upstream's
+author.
+
+- **Own changes so far:** LRCLIB misses expire after a week, Genius as the last
+  lyrics source, and the now-playing file for game overlays
+  (`src/now_playing_file.rs`). They stay in the fork (upstream closed the first
+  one, crmne/spotifast#1526). Keep further ones small and in their own modules
+  where possible.
+- **Branches:** never commit on `main` (a ruleset blocks it). One topic per
+  branch and pull request against this fork's `main`, squash-merged. Instead of
+  "Branches" below, the owner's global agent rules apply. `gh` picks upstream by
+  default here, so always pass `-R Xclipsen/spotifast`; nothing goes to upstream
+  unless the owner asks for it.
+- **Checks before a merge:** `cargo fmt --all --check`, `cargo clippy --locked
+  --all-targets -- -D warnings` and the tests that fit the change, not the whole
+  list in `CONTRIBUTING.md`. On the build servers run cargo through `schwer`; the
+  text about `mbx` below does not apply there. GitHub Actions does not run in
+  this fork.
+- **Install:** the Arch package `packaging/arch/spotifast-xclipsen` builds this
+  fork's `main` (`makepkg -si` in that folder, on the desktop). There is no
+  server, test instance or release of this fork.
+- **Not used here:** "Issue communication", "Interface review", "Releases" and
+  the maintainer approvals. Everything about architecture, product boundaries,
+  secrets and tests does apply.
+
 Follow `CONTRIBUTING.md`; it is the canonical product and contribution policy.
 These instructions add implementation constraints for coding agents.
 
